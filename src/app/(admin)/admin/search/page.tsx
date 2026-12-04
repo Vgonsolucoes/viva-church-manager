@@ -2,6 +2,9 @@ import Link from "next/link";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { prisma } from "@/server/db";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/server/auth";
+import { hasPermission } from "@/server/rbac";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +18,8 @@ export default async function AdminSearchPage(props: {
 }) {
   const searchParams = await props.searchParams;
   const q = normalizeQuery(searchParams.q);
+  const session = await getServerSession(authOptions);
+  const canEditMembers = hasPermission(session?.permissions ?? [], "members:write");
 
   if (!q || q.length < 2) {
     return (
@@ -95,7 +100,14 @@ export default async function AdminSearchPage(props: {
             {members.length ? (
               members.map((m) => (
                 <div key={m.id} className="rounded-xl border border-border bg-muted/20 p-3">
-                  <div className="text-sm font-semibold">{m.fullName}</div>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0 break-words text-sm font-semibold">{m.fullName}</div>
+                    {canEditMembers ? <Link
+                      href={`/admin/members?${new URLSearchParams({ q, edit: m.id })}`}
+                      aria-label={`Editar ${m.fullName}`}
+                      className="shrink-0 rounded-xl border border-border px-3 py-2 text-xs font-medium text-primary hover:bg-muted/20"
+                    >Editar</Link> : null}
+                  </div>
                   <div className="mt-1 text-xs text-muted-foreground">
                     {m.email ?? "—"} {m.phone ? `• ${m.phone}` : ""}
                   </div>
@@ -106,8 +118,8 @@ export default async function AdminSearchPage(props: {
             )}
           </div>
           <div className="mt-4 text-xs">
-            <Link className="text-primary underline-offset-4 hover:underline" href="/admin/members">
-              Abrir módulo de membros
+            <Link className="text-primary underline-offset-4 hover:underline" href={`/admin/members?${new URLSearchParams({ q })}`}>
+              Ver todos os membros encontrados
             </Link>
           </div>
         </Card>

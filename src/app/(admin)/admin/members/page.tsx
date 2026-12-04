@@ -1,6 +1,6 @@
-import { revalidatePath } from "next/cache";
+import Link from "next/link";
 import { getServerSession } from "next-auth";
-import type { MemberType } from "@/generated/prisma/client";
+import type { MemberType, Prisma } from "@/generated/prisma/client";
 import { authOptions } from "@/server/auth";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -11,6 +11,8 @@ import {
   safeImageSrcOrUndefined,
 } from "@/lib/safe-image-src";
 import { MembersFormClient } from "./MembersFormClient";
+import { Input } from "@/components/ui/Input";
+import { Button } from "@/components/ui/Button";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -37,6 +39,21 @@ export default async function MembersPage(props: { searchParams?: Promise<Record
     const searchParams = props.searchParams ? await props.searchParams : {};
     const editIdRaw = searchParams?.edit;
     const editId = Array.isArray(editIdRaw) ? editIdRaw[0] : editIdRaw;
+    const firstParam = (value: string | string[] | undefined) => Array.isArray(value) ? value[0] : value;
+    const query = (firstParam(searchParams.q) ?? "").trim();
+    const requestedPage = Number(firstParam(searchParams.page) ?? "1");
+    const pageSize = 50;
+    let page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+    let total = 0;
+    let totalPages = 1;
+    const where: Prisma.MemberWhereInput = query ? {
+      OR: [
+        { fullName: { contains: query, mode: "insensitive" } },
+        { email: { contains: query, mode: "insensitive" } },
+        { phone: { contains: query, mode: "insensitive" } },
+        { cpf: { contains: /^[\d.\s()-]+$/.test(query) ? query.replace(/\D/g, "") || query : query } },
+      ],
+    } : {};
     let membersRaw: Array<{
       id: string;
       fullName: string;
@@ -55,9 +72,14 @@ export default async function MembersPage(props: { searchParams?: Promise<Record
       memberMinistries: Array<{ ministry: { name: string } }>;
     }> = [];
     try {
+      total = await prisma.member.count({ where });
+      totalPages = Math.max(1, Math.ceil(total / pageSize));
+      page = Math.min(page, totalPages);
       membersRaw = await prisma.member.findMany({
-        orderBy: { createdAt: "desc" },
-        take: 50,
+        where,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
         select: {
           id: true,
           fullName: true,
@@ -135,6 +157,13 @@ export default async function MembersPage(props: { searchParams?: Promise<Record
     const editMember = editMemberRaw
       ? { ...editMemberRaw, photoUrl: safeImageSrc(editMemberRaw.photoUrl) }
       : null;
+    const membersHref = (targetPage = page, memberId?: string) => {
+      const params = new URLSearchParams();
+      if (query) params.set("q", query);
+      if (targetPage > 1) params.set("page", String(targetPage));
+      if (memberId) params.set("edit", memberId);
+      return `/admin/members${params.size ? `?${params}` : ""}`;
+    };
 
   return (
     <div className="space-y-6">
@@ -147,10 +176,20 @@ export default async function MembersPage(props: { searchParams?: Promise<Record
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <Card className="p-5 xl:col-span-2">
-          <div className="flex items-center justify-between">
-            <div className="text-sm font-medium">Últimos cadastrados</div>
-            <div className="text-xs text-muted-foreground">{members.length} exibidos</div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-medium">Membros cadastrados</div>
+            <div className="text-xs text-muted-foreground">
+              {total ? `${(page - 1) * pageSize + 1}–${(page - 1) * pageSize + members.length} de ${total}` : "0 cadastros"}
+            </div>
           </div>
+          <form action="/admin/members" method="get" className="mt-4 flex flex-wrap items-end gap-2">
+            <label className="min-w-0 flex-1 text-xs font-medium">
+              Buscar membro
+              <Input name="q" defaultValue={query} placeholder="Nome, CPF, e-mail ou telefone" className="mt-1" />
+            </label>
+            <Button type="submit" size="sm">Buscar</Button>
+            {query ? <Link href="/admin/members" className="px-2 py-3 text-xs text-primary hover:underline">Limpar busca</Link> : null}
+          </form>
           <div className="mt-4 divide-y divide-border">
             {members.length ? (
               members.map((m) => {
@@ -171,7 +210,7 @@ export default async function MembersPage(props: { searchParams?: Promise<Record
                   if (location) subParts.push(location);
                   const subtitle = `${subParts.slice(0, 3).join(" • ")}${ministriesText}`;
                   return (
-                    <div key={m.id} className="flex items-center justify-between gap-4 py-3">
+                    <div key={m.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                       <div className="flex min-w-0 items-center gap-3">
                         <div className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-border/70 bg-muted/10">
                           {safePhoto ? (
@@ -212,8 +251,9 @@ export default async function MembersPage(props: { searchParams?: Promise<Record
                           )}
                         </div>
                         <a
-                          href={`/admin/members?edit=${m.id}`}
-                          className="shrink-0 text-xs font-medium text-primary hover:underline"
+                          href={membersHref(page, m.id)}
+                          aria-label={`Editar ${m.fullName}`}
+                          className="shrink-0 rounded-xl border border-border px-3 py-2 text-xs font-medium text-primary hover:bg-muted/20"
                         >
                           Editar
                         </a>
@@ -231,7 +271,7 @@ export default async function MembersPage(props: { searchParams?: Promise<Record
                         </div>
                       </div>
                       <a
-                        href={`/admin/members?edit=${m.id}`}
+                        href={membersHref(page, m.id)}
                         className="shrink-0 text-xs font-medium text-primary hover:underline"
                       >
                         Editar
@@ -242,10 +282,25 @@ export default async function MembersPage(props: { searchParams?: Promise<Record
               })
             ) : (
               <div className="py-6 text-sm text-muted-foreground">
-                Nenhum membro cadastrado ainda.
+                {query ? "Nenhum membro encontrado para esta busca." : "Nenhum membro cadastrado ainda."}
               </div>
             )}
           </div>
+          {totalPages > 1 ? (
+            <nav aria-label="Paginação de membros" className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+              <div className="text-xs text-muted-foreground">Página {page} de {totalPages}</div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {page > 1 ? <>
+                  <Link href={membersHref(1)} className="rounded-xl border border-border px-3 py-2 hover:bg-muted/20">Primeira</Link>
+                  <Link href={membersHref(page - 1)} className="rounded-xl border border-border px-3 py-2 hover:bg-muted/20">Anterior</Link>
+                </> : null}
+                {page < totalPages ? <>
+                  <Link href={membersHref(page + 1)} className="rounded-xl border border-border px-3 py-2 hover:bg-muted/20">Próxima</Link>
+                  <Link href={membersHref(totalPages)} className="rounded-xl border border-border px-3 py-2 hover:bg-muted/20">Última</Link>
+                </> : null}
+              </div>
+            </nav>
+          ) : null}
         </Card>
 
         <Card className="p-5">
@@ -266,7 +321,7 @@ export default async function MembersPage(props: { searchParams?: Promise<Record
           className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm sm:items-center"
         >
           <a
-            href="/admin/members"
+            href={membersHref()}
             aria-label="Fechar edição"
             className="absolute inset-0 cursor-default"
           />
@@ -277,7 +332,7 @@ export default async function MembersPage(props: { searchParams?: Promise<Record
                 <div className="mt-1 truncate text-xs text-muted-foreground">{editMember.fullName}</div>
               </div>
               <a
-                href="/admin/members"
+                href={membersHref()}
                 className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl border border-border text-sm text-muted-foreground hover:bg-muted/30 hover:text-foreground"
                 aria-label="Fechar"
                 title="Fechar"
