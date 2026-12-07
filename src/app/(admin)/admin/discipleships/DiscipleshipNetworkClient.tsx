@@ -45,6 +45,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { cn } from "@/lib/cn";
+import { groupDiscipleshipGraph } from "@/lib/discipleship-graph";
 
 type MemberNode = {
   id: string;
@@ -383,25 +384,30 @@ function DiscipleshipNetworkCanvas(props: {
     return current;
   }, [disciplerFilter, latestRelationships, levelFilter, props.members, search]);
 
+  const groupedGraph = useMemo(
+    () => groupDiscipleshipGraph(filteredRelationships, latestRelationships),
+    [filteredRelationships, latestRelationships],
+  );
+
   const visibleRelationships = useMemo(() => {
-    const childrenMap = buildChildrenMap(filteredRelationships);
+    const childrenMap = buildChildrenMap(groupedGraph.relationships);
     const hiddenDescendants = collectHiddenDescendants(collapsedNodes, childrenMap);
-    return filteredRelationships.filter(
+    return groupedGraph.relationships.filter(
       (relationship) =>
         !hiddenDescendants.has(relationship.discipleId) && !hiddenDescendants.has(relationship.disciplerId),
     );
-  }, [collapsedNodes, filteredRelationships]);
+  }, [collapsedNodes, groupedGraph]);
 
   const visibleMemberIds = useMemo(() => {
     const ids = new Set<string>();
-    const hidden = collectHiddenDescendants(collapsedNodes, buildChildrenMap(filteredRelationships));
-    for (const relationship of filteredRelationships) {
+    const hidden = collectHiddenDescendants(collapsedNodes, buildChildrenMap(groupedGraph.relationships));
+    for (const relationship of groupedGraph.relationships) {
       if (!hidden.has(relationship.disciplerId)) ids.add(relationship.disciplerId);
       if (!hidden.has(relationship.discipleId)) ids.add(relationship.discipleId);
     }
-    if (disciplerFilter !== "ALL" && !filteredRelationships.some((row) => row.coDisciplerId === disciplerFilter)) ids.add(disciplerFilter);
+    if (disciplerFilter !== "ALL") ids.add(groupedGraph.nodeFor(disciplerFilter));
     return ids;
-  }, [collapsedNodes, disciplerFilter, filteredRelationships]);
+  }, [collapsedNodes, disciplerFilter, groupedGraph]);
 
   const positioned = useMemo(() => {
     const childrenMap = buildChildrenMap(visibleRelationships);
@@ -424,7 +430,7 @@ function DiscipleshipNetworkCanvas(props: {
         targetPosition: Position.Top,
         data: {
           member,
-          partners: [...new Set(visibleRelationships.filter((row) => row.disciplerId === memberId && row.coDisciplerId).map((row) => row.coDisciplerId!))]
+          partners: (groupedGraph.peopleByNode.get(memberId) ?? []).filter((id) => id !== memberId)
             .map((id) => membersMap.get(id)).filter((partner): partner is MemberNode => !!partner),
           isCollapsed: collapsedNodes.has(memberId),
           onToggleCollapse: (targetId) => {
@@ -435,7 +441,7 @@ function DiscipleshipNetworkCanvas(props: {
               return next;
             });
           },
-          isSelected: selectedMemberId === memberId,
+          isSelected: !!selectedMemberId && groupedGraph.nodeFor(selectedMemberId) === memberId,
           onShowDetails: setSelectedMemberId,
         },
       });
@@ -467,6 +473,7 @@ function DiscipleshipNetworkCanvas(props: {
     selectedMemberId,
     visibleMemberIds,
     visibleRelationships,
+    groupedGraph,
   ]);
 
   const selectedMember = selectedMemberId ? membersMap.get(selectedMemberId) ?? null : null;
@@ -480,7 +487,7 @@ function DiscipleshipNetworkCanvas(props: {
     if (matches.length !== 1) return;
     const match = matches[0];
     setSelectedMemberId(match.id);
-    const node = positioned.nodes.find((item) => item.id === match.id);
+    const node = positioned.nodes.find((item) => item.id === groupedGraph.nodeFor(match.id));
     if (node) {
       setFocusTarget({ ts: Date.now(), x: node.position.x + 120, y: node.position.y + 35 });
     }
@@ -489,7 +496,7 @@ function DiscipleshipNetworkCanvas(props: {
 
   function centerOnSelected() {
     if (!selectedMemberId) return;
-    const node = positioned.nodes.find((item) => item.id === selectedMemberId);
+    const node = positioned.nodes.find((item) => item.id === groupedGraph.nodeFor(selectedMemberId));
     if (node) {
       setFocusTarget({ ts: Date.now(), x: node.position.x + 120, y: node.position.y + 35 });
     }
